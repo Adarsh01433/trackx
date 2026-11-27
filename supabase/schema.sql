@@ -184,8 +184,12 @@ create policy "Users can view heartbeats of own projects"
   );
 
 -- ============================================================================
--- REALTIME PUBLICATION
+-- GRANTS & REALTIME PUBLICATION
 -- ============================================================================
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to anon, authenticated, service_role;
+
 -- Enable Supabase Realtime for logs, issues, and heartbeats
 alter publication supabase_realtime add table public.logs;
 alter publication supabase_realtime add table public.issues;

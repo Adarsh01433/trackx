@@ -2,6 +2,7 @@
 
 import { CodeBlock } from '@/components/docs/code-block';
 import { CopyAllButton } from '@/components/docs/copy-all-button';
+import { DocsTestConnection } from '@/components/docs/docs-test-connection';
 
 const MAIN_TS_CODE = `import { createApp } from 'vue'; // or ReactDOM / Angular bootstrap
 import App from './App.vue';
@@ -61,6 +62,7 @@ export default function CapacitorDocsPage() {
           <li>Make sure <code className="font-mono text-zinc-200">capacitor://localhost</code> and <code className="font-mono text-zinc-200">http://localhost</code> are allowed in TrackX CORS (<code className="font-mono text-zinc-200">ALLOWED_ORIGINS</code> — enabled by default).</li>
           <li>Trigger an error or dead click and filter the TrackX Dashboard by <strong>Capacitor</strong>.</li>
         </ol>
+        <DocsTestConnection />
       </section>
     </div>
   );

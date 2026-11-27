@@ -2,9 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, Cpu, EyeOff, RotateCcw, Smartphone, Terminal, Users } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { useParams, useRouter } from 'next/navigation';
+import { ArrowLeft, CheckCircle2, Cpu, EyeOff, PlayCircle, RotateCcw, Smartphone, Terminal, Trash2, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -54,12 +53,13 @@ function HighlightedStack({ stack }: { stack: string | null }) {
 
 export default function IssueDetailPage() {
   const params = useParams<{ id: string }>();
-  const supabase = createClient();
+  const router = useRouter();
 
   const [issue, setIssue] = useState<Issue | null>(null);
   const [events, setEvents] = useState<TrackEvent[]>([]);
   const [selectedEventIdx, setSelectedEventIdx] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!params?.id) return;
@@ -67,27 +67,23 @@ export default function IssueDetailPage() {
 
     const loadDetail = async () => {
       setLoading(true);
-      const [issueRes, eventsRes] = await Promise.all([
-        supabase.from('issues').select('*').eq('id', params.id).single(),
-        supabase
-          .from('events')
-          .select('*')
-          .eq('issue_id', params.id)
-          .order('created_at', { ascending: false })
-          .limit(50),
-      ]);
-
-      if (cancelled) return;
-      setIssue((issueRes.data as Issue) || null);
-      setEvents((eventsRes.data as TrackEvent[]) || []);
-      setLoading(false);
+      try {
+        const res = await fetch(`/api/issues/${params.id}`);
+        if (res.ok && !cancelled) {
+          const json = await res.json();
+          setIssue((json.issue as Issue) || null);
+          setEvents((json.events as TrackEvent[]) || []);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     };
 
     loadDetail();
     return () => {
       cancelled = true;
     };
-  }, [params?.id, supabase]);
+  }, [params?.id]);
 
   const affectedUsers = useMemo(() => {
     const map = new Map<string, number>();
@@ -101,9 +97,24 @@ export default function IssueDetailPage() {
 
   const updateStatus = async (status: IssueStatus) => {
     if (!issue) return;
-    const { error } = await supabase.from('issues').update({ status }).eq('id', issue.id);
-    if (!error) {
+    const res = await fetch(`/api/issues/${issue.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
       setIssue({ ...issue, status });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!issue || !confirm('Delete this issue and all its events permanently?')) return;
+    setDeleting(true);
+    const res = await fetch(`/api/issues/${issue.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      router.push('/issues');
+    } else {
+      setDeleting(false);
     }
   };
 
@@ -169,6 +180,10 @@ export default function IssueDetailPage() {
               Ignore
             </Button>
           )}
+          <Button size="sm" variant="destructive" onClick={handleDelete} disabled={deleting} className="gap-1.5">
+            <Trash2 className="h-3.5 w-3.5" />
+            {deleting ? 'Deleting...' : 'Delete'}
+          </Button>
         </div>
       </div>
 
@@ -219,6 +234,45 @@ export default function IssueDetailPage() {
           ))}
         </div>
       )}
+
+      {/* Session Replay Breadcrumb Timeline */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <PlayCircle className="h-4 w-4 text-blue-400" />
+            Session Replay Timeline
+          </CardTitle>
+          <CardDescription>Step-by-step user journey leading up to the crash</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {activeEvent && Array.isArray(activeEvent.breadcrumbs) && activeEvent.breadcrumbs.length > 0 ? (
+            <div className="relative ml-3 space-y-4 border-l border-zinc-800 pl-5">
+              {activeEvent.breadcrumbs.map((bc, idx) => (
+                <div key={idx} className="relative">
+                  <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border border-zinc-950 bg-blue-500" />
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Badge variant="default">{bc?.category || 'action'}</Badge>
+                    <span className="font-medium text-zinc-200">{bc?.message || 'Not available'}</span>
+                    {bc?.timestamp && (
+                      <span className="text-[10px] text-zinc-500">{new Date(bc.timestamp).toLocaleTimeString()}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <div className="relative">
+                <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border border-zinc-950 bg-red-500" />
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge variant="danger">crash</Badge>
+                  <span className="font-semibold text-red-400">{issue.title}</span>
+                  <span className="text-[10px] text-zinc-500">{formatRelativeTime(activeEvent.created_at)}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-500">Not available</p>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Stack Trace */}
       <Card>

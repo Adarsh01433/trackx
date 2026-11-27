@@ -51,7 +51,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
   }, [supabase]);
 
-  // Check if active project is DOWN (>15 min since last heartbeat)
+  // Check if active project is DOWN (>5 min since last heartbeat) via service_role API
   useEffect(() => {
     if (!activeProject) {
       setIsAppDown(false);
@@ -60,32 +60,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     let cancelled = false;
     const checkHeartbeat = async () => {
-      const { data: latestHb } = await supabase
-        .from('heartbeats')
-        .select('status, created_at')
-        .eq('project_id', activeProject.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-
-      if (cancelled) return;
-      if (!latestHb) {
-        setIsAppDown(false);
-        return;
+      try {
+        const res = await fetch(`/api/data?scope=latest-heartbeat&projectId=${activeProject.id}`);
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const latestHb = json.latestHeartbeat;
+        if (!latestHb) {
+          setIsAppDown(false);
+          return;
+        }
+        const ageMs = Date.now() - new Date(latestHb.created_at).getTime();
+        const down = latestHb.status === 'down' || ageMs > 5 * 60 * 1000;
+        setIsAppDown(down);
+      } catch {
+        // Ignore
       }
-
-      const ageMs = Date.now() - new Date(latestHb.created_at).getTime();
-      const down = latestHb.status === 'down' || ageMs > 15 * 60 * 1000;
-      setIsAppDown(down);
     };
 
     checkHeartbeat();
-    const interval = setInterval(checkHeartbeat, 60000);
+    const interval = setInterval(checkHeartbeat, 30000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [activeProject, supabase]);
+  }, [activeProject]);
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
@@ -277,7 +275,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
               <span>App Down - Wakeup Needed ({activeProject.name})</span>
               <span className="hidden text-xs font-normal text-red-300/80 sm:inline">
-                No heartbeat received in the last 15 minutes.
+                No heartbeat received in the last 5 minutes.
               </span>
             </div>
             <Link href="/uptime">

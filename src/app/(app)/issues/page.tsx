@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Search, Users } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
 import { useProjects } from '@/components/project-provider';
 import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
@@ -14,71 +13,83 @@ import { formatRelativeTime, getDateRangeStart, matchesPlatformFilter } from '@/
 import type { Issue, IssueStatus, IssueType } from '@/types/trackx';
 
 export default function IssuesPage() {
-  const supabase = createClient();
   const { activeProject, dateRange, platformFilter, loading: projLoading } = useProjects();
 
   const [issues, setIssues] = useState<Issue[]>([]);
   const [affectedUsersByIssue, setAffectedUsersByIssue] = useState<Record<string, number>>({});
+  const [screensByIssue, setScreensByIssue] = useState<Record<string, string[]>>({});
+  const [availableScreens, setAvailableScreens] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | IssueStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | IssueType>('all');
+  const [screenFilter, setScreenFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
+  const loadIssues = useCallback(async () => {
     if (!activeProject) {
       setLoading(false);
       return;
     }
-
-    let cancelled = false;
-    const loadIssues = async () => {
-      setLoading(true);
+    setLoading(true);
+    try {
       const since = getDateRangeStart(dateRange).toISOString();
+      const res = await fetch(
+        `/api/data?scope=issues&projectId=${activeProject.id}&since=${encodeURIComponent(since)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const issueData = (json.issues as Issue[]) || [];
+        const eventData = (json.events as { issue_id: string; user_id: string | null; screen: string | null }[]) || [];
 
-      const { data: issueData } = await supabase
-        .from('issues')
-        .select('*')
-        .eq('project_id', activeProject.id)
-        .gte('last_seen', since)
-        .order('last_seen', { ascending: false });
+        const userSets: Record<string, Set<string>> = {};
+        const screenSets: Record<string, Set<string>> = {};
+        const allScreens = new Set<string>();
 
-      const { data: eventData } = await supabase
-        .from('events')
-        .select('issue_id, user_id')
-        .eq('project_id', activeProject.id)
-        .gte('created_at', since);
+        eventData.forEach((ev) => {
+          if (ev.user_id) {
+            if (!userSets[ev.issue_id]) userSets[ev.issue_id] = new Set();
+            userSets[ev.issue_id].add(ev.user_id);
+          }
+          if (ev.screen) {
+            allScreens.add(ev.screen);
+            if (!screenSets[ev.issue_id]) screenSets[ev.issue_id] = new Set();
+            screenSets[ev.issue_id].add(ev.screen);
+          }
+        });
 
-      if (cancelled) return;
+        const counts: Record<string, number> = {};
+        Object.entries(userSets).forEach(([id, set]) => {
+          counts[id] = set.size;
+        });
 
-      const userSets: Record<string, Set<string>> = {};
-      (eventData || []).forEach((ev) => {
-        if (ev.user_id) {
-          if (!userSets[ev.issue_id]) userSets[ev.issue_id] = new Set();
-          userSets[ev.issue_id].add(ev.user_id);
-        }
-      });
+        const screenLists: Record<string, string[]> = {};
+        Object.entries(screenSets).forEach(([id, set]) => {
+          screenLists[id] = Array.from(set);
+        });
 
-      const counts: Record<string, number> = {};
-      Object.entries(userSets).forEach(([id, set]) => {
-        counts[id] = set.size;
-      });
-
-      setIssues((issueData as Issue[]) || []);
-      setAffectedUsersByIssue(counts);
+        setIssues(issueData);
+        setAffectedUsersByIssue(counts);
+        setScreensByIssue(screenLists);
+        setAvailableScreens(Array.from(allScreens).sort());
+      }
+    } finally {
       setLoading(false);
-    };
+    }
+  }, [activeProject, dateRange]);
 
+  useEffect(() => {
     loadIssues();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProject, dateRange, supabase]);
+  }, [loadIssues]);
 
   const filteredIssues = useMemo(() => {
     return issues.filter((issue) => {
       if (!matchesPlatformFilter(issue.platform, platformFilter)) return false;
       if (statusFilter !== 'all' && issue.status !== statusFilter) return false;
       if (typeFilter !== 'all' && issue.type !== typeFilter) return false;
+      if (screenFilter !== 'all') {
+        const issueScreens = screensByIssue[issue.id] || [];
+        if (!issueScreens.includes(screenFilter)) return false;
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         if (!issue.title.toLowerCase().includes(q) && !issue.message.toLowerCase().includes(q)) {
@@ -87,13 +98,17 @@ export default function IssuesPage() {
       }
       return true;
     });
-  }, [issues, platformFilter, statusFilter, typeFilter, search]);
+  }, [issues, platformFilter, statusFilter, typeFilter, screenFilter, screensByIssue, search]);
 
   const updateStatus = async (e: React.MouseEvent, issueId: string, nextStatus: IssueStatus) => {
     e.preventDefault();
     e.stopPropagation();
-    const { error } = await supabase.from('issues').update({ status: nextStatus }).eq('id', issueId);
-    if (!error) {
+    const res = await fetch(`/api/issues/${issueId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    if (res.ok) {
       setIssues((prev) => prev.map((i) => (i.id === issueId ? { ...i, status: nextStatus } : i)));
     }
   };
@@ -112,7 +127,8 @@ export default function IssuesPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Issues</h1>
           <p className="text-xs text-zinc-400">
-            Grouped errors by message & stack fingerprint for <span className="text-zinc-200">{activeProject.name}</span>
+            Grouped errors by message &amp; stack fingerprint for{' '}
+            <span className="text-zinc-200">{activeProject.name}</span>
           </p>
         </div>
       </div>
@@ -151,10 +167,23 @@ export default function IssuesPage() {
           <option value="api_error">API Error</option>
           <option value="ui_error">UI Error</option>
         </select>
+
+        <select
+          value={screenFilter}
+          onChange={(e) => setScreenFilter(e.target.value)}
+          className="h-9 rounded-md border border-zinc-800 bg-zinc-950 px-3 text-xs text-zinc-200"
+        >
+          <option value="all">All Screens</option>
+          {availableScreens.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
       </div>
 
       {issues.length === 0 ? (
-        <EmptyState apiKey={activeProject.api_key} />
+        <EmptyState apiKey={activeProject.api_key} onTestSuccess={loadIssues} />
       ) : filteredIssues.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-xs text-zinc-400">
@@ -246,4 +275,3 @@ export default function IssuesPage() {
     </div>
   );
 }
-

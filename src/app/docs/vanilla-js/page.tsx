@@ -2,6 +2,7 @@
 
 import { CodeBlock } from '@/components/docs/code-block';
 import { CopyAllButton } from '@/components/docs/copy-all-button';
+import { DocsTestConnection } from '@/components/docs/docs-test-connection';
 
 const CDN_SNIPPET = `<!DOCTYPE html>
 <html lang="en">
@@ -56,6 +57,7 @@ export default function VanillaJsDocsPage() {
           <code className="font-mono text-zinc-200">try/catch</code> blocks:
         </p>
         <CodeBlock language="html" filename="index.html" code={MANUAL_SNIPPET} />
+        <DocsTestConnection />
       </section>
     </div>
   );

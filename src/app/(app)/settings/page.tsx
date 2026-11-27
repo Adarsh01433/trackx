@@ -25,6 +25,7 @@ export default function SettingsPage() {
   const [trackingEnabled, setTrackingEnabled] = useState(true);
   const [retentionDays, setRetentionDays] = useState(30);
   const [alertEmail, setAlertEmail] = useState('');
+  const [spikeAlertEnabled, setSpikeAlertEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
@@ -179,6 +180,19 @@ export default function SettingsPage() {
                 onChange={(e) => setAlertEmail(e.target.value)}
               />
               <p className="text-[11px] text-zinc-500">Recipient email for wakeup & critical crash alerts</p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950 p-3.5">
+              <div>
+                <p className="text-sm font-medium text-zinc-100">Error Spike Email Alert</p>
+                <p className="text-xs text-zinc-500">Alert me if &gt;10 errors in 1 hour</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={spikeAlertEnabled}
+                onChange={(e) => setSpikeAlertEnabled(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
             </div>
 
             <Button type="submit" disabled={saving} className="gap-2">

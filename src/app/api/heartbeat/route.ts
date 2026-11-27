@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { appVersion, isAlive, latencyMs } = parsed.data;
+    const { appVersion, isAlive, status: rawStatus, latencyMs, latency_ms } = parsed.data;
 
     const admin = createAdminClient();
     const { data: project, error: projectError } = await admin
@@ -60,7 +60,9 @@ export async function POST(request: NextRequest) {
       return jsonWithCors(request, { success: true, ignored: true, reason: 'Tracking is disabled' }, 200);
     }
 
-    const status = isAlive ? 'up' : 'down';
+    const isUp = rawStatus ? rawStatus !== 'down' : isAlive;
+    const status = isUp ? 'up' : 'down';
+    const resolvedLatency = typeof latency_ms === 'number' ? latency_ms : typeof latencyMs === 'number' ? latencyMs : 0;
     const now = new Date().toISOString();
 
     const { data: hb, error: hbError } = await admin
@@ -69,7 +71,7 @@ export async function POST(request: NextRequest) {
         project_id: project.id,
         status,
         app_version: appVersion ?? null,
-        latency_ms: Math.round(latencyMs),
+        latency_ms: Math.round(resolvedLatency),
         created_at: now,
       })
       .select('id, status')
@@ -79,7 +81,7 @@ export async function POST(request: NextRequest) {
       return jsonWithCors(request, { error: hbError.message }, 500);
     }
 
-    if (!isAlive) {
+    if (!isUp) {
       const fingerprint = 'wakeup-app-down';
       const { data: existing } = await admin
         .from('issues')

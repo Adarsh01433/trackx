@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pause, Play, Radio, Search } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useProjects } from '@/components/project-provider';
 import { EmptyState } from '@/components/empty-state';
+import { TestConnectionButton } from '@/components/test-connection-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -24,35 +25,29 @@ export default function LogsPage() {
   const [livePaused, setLivePaused] = useState(false);
   const [realtimeStatus, setRealtimeStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
 
-  useEffect(() => {
+  const loadLogs = useCallback(async () => {
     if (!activeProject) {
       setLoading(false);
       return;
     }
-
-    let cancelled = false;
-    const loadLogs = async () => {
-      setLoading(true);
+    setLoading(true);
+    try {
       const since = getDateRangeStart(dateRange).toISOString();
-
-      const { data } = await supabase
-        .from('logs')
-        .select('*')
-        .eq('project_id', activeProject.id)
-        .gte('created_at', since)
-        .order('created_at', { ascending: false })
-        .limit(300);
-
-      if (cancelled) return;
-      setLogs((data as LogEntry[]) || []);
+      const res = await fetch(
+        `/api/data?scope=logs&projectId=${activeProject.id}&since=${encodeURIComponent(since)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setLogs((json.logs as LogEntry[]) || []);
+      }
+    } finally {
       setLoading(false);
-    };
+    }
+  }, [activeProject, dateRange]);
 
+  useEffect(() => {
     loadLogs();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProject, dateRange, supabase]);
+  }, [loadLogs]);
 
   // Supabase Realtime subscription for live logs
   useEffect(() => {
@@ -125,7 +120,8 @@ export default function LogsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <TestConnectionButton apiKey={activeProject.api_key} onSuccess={loadLogs} />
           <Badge variant={realtimeStatus === 'connected' ? 'success' : realtimeStatus === 'connecting' ? 'warning' : 'default'}>
             <Radio className="h-3 w-3" />
             {realtimeStatus === 'connected' ? 'Live' : realtimeStatus === 'connecting' ? 'Connecting...' : 'Paused'}
@@ -176,7 +172,7 @@ export default function LogsPage() {
       </div>
 
       {logs.length === 0 ? (
-        <EmptyState apiKey={activeProject.api_key} />
+        <EmptyState apiKey={activeProject.api_key} onTestSuccess={loadLogs} />
       ) : (
         <Card>
           <CardContent className="p-0">

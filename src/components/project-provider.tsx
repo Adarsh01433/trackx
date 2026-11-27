@@ -84,11 +84,16 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     } = await supabase.auth.getUser();
     if (!user) return { error: 'Not authenticated' };
 
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const apiKey = `trx_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+
     const { data, error } = await supabase
       .from('projects')
       .insert({
         user_id: user.id,
         name: name.trim(),
+        api_key: apiKey,
       })
       .select('*')
       .single();

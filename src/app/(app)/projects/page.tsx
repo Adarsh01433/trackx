@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Check, Copy, FolderPlus, KeyRound, Trash2 } from 'lucide-react';
 import { useProjects } from '@/components/project-provider';
+import { TestConnectionButton } from '@/components/test-connection-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -111,6 +112,7 @@ initTrackX({
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  <TestConnectionButton apiKey={proj.api_key} />
                   {!isActive && (
                     <Button size="sm" variant="outline" onClick={() => setActiveProjectId(proj.id)}>
                       Switch

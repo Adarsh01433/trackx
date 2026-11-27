@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Bar,
@@ -17,9 +17,8 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, AlertOctagon, Clock, Flame, Users } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
 import { useProjects } from '@/components/project-provider';
-import { EmptyState } from '@/components/empty-state';
+import { TestConnectionButton } from '@/components/test-connection-button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatRelativeTime, getDateRangeStart, matchesPlatformFilter } from '@/lib/utils';
@@ -28,7 +27,6 @@ import type { Heartbeat, Issue, LogEntry, TrackEvent } from '@/types/trackx';
 const PIE_COLORS = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981', '#a855f7', '#ec4899'];
 
 export default function DashboardPage() {
-  const supabase = createClient();
   const { activeProject, dateRange, platformFilter, loading: projectsLoading } = useProjects();
 
   const [issues, setIssues] = useState<Issue[]>([]);
@@ -37,61 +35,32 @@ export default function DashboardPage() {
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const fetchAll = useCallback(async () => {
     if (!activeProject) {
       setLoading(false);
       return;
     }
-
-    let cancelled = false;
-    const fetchAll = async () => {
-      setLoading(true);
+    setLoading(true);
+    try {
       const since = getDateRangeStart(dateRange).toISOString();
-
-      const [issuesRes, eventsRes, logsRes, hbRes] = await Promise.all([
-        supabase
-          .from('issues')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('last_seen', since)
-          .order('last_seen', { ascending: false })
-          .limit(50),
-        supabase
-          .from('events')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('created_at', since)
-          .order('created_at', { ascending: true })
-          .limit(1000),
-        supabase
-          .from('logs')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('created_at', since)
-          .order('created_at', { ascending: false })
-          .limit(500),
-        supabase
-          .from('heartbeats')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('created_at', since)
-          .order('created_at', { ascending: false })
-          .limit(500),
-      ]);
-
-      if (cancelled) return;
-      setIssues((issuesRes.data as Issue[]) || []);
-      setEvents((eventsRes.data as TrackEvent[]) || []);
-      setLogs((logsRes.data as LogEntry[]) || []);
-      setHeartbeats((hbRes.data as Heartbeat[]) || []);
+      const res = await fetch(
+        `/api/data?scope=dashboard&projectId=${activeProject.id}&since=${encodeURIComponent(since)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setIssues((json.issues as Issue[]) || []);
+        setEvents((json.events as TrackEvent[]) || []);
+        setLogs((json.logs as LogEntry[]) || []);
+        setHeartbeats((json.heartbeats as Heartbeat[]) || []);
+      }
+    } finally {
       setLoading(false);
-    };
+    }
+  }, [activeProject, dateRange]);
 
+  useEffect(() => {
     fetchAll();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProject, dateRange, supabase]);
+  }, [fetchAll]);
 
   const filteredIssues = useMemo(
     () => issues.filter((i) => matchesPlatformFilter(i.platform, platformFilter)),
@@ -112,31 +81,23 @@ export default function DashboardPage() {
   );
 
   const metrics = useMemo(() => {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const errorsToday = filteredEvents.filter((e) => new Date(e.created_at) >= startOfToday).length;
-    const totalCrashes = filteredIssues
-      .filter((i) => i.type === 'native_crash' || i.type === 'js_error')
-      .reduce((sum, i) => sum + (i.count || 1), 0);
+    const errors24h = filteredEvents.filter((e) => new Date(e.created_at) >= since24h).length;
+    const activeIssuesCount = filteredIssues.filter((i) => i.status === 'unresolved').length;
 
     const uniqueUsers = new Set(filteredEvents.map((e) => e.user_id).filter(Boolean)).size;
 
-    const loadTimes: number[] = [];
-    filteredEvents.forEach((e) => {
-      const lt = e.metadata?.loadTimeMs;
-      if (typeof lt === 'number' && lt > 0) loadTimes.push(lt);
+    const latencies: number[] = [];
+    heartbeats.forEach((h) => {
+      if (typeof h.latency_ms === 'number' && h.latency_ms > 0) latencies.push(h.latency_ms);
     });
-    filteredLogs.forEach((l) => {
-      const lt = l.metadata?.loadTimeMs;
-      if (typeof lt === 'number' && lt > 0) loadTimes.push(lt);
-    });
-    const avgLoadMs =
-      loadTimes.length > 0 ? Math.round(loadTimes.reduce((a, b) => a + b, 0) / loadTimes.length) : null;
+    const avgLatencyMs =
+      latencies.length > 0 ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0;
 
     const upCount = heartbeats.filter((h) => h.status === 'up').length;
     const uptimePct =
-      heartbeats.length > 0 ? Math.round((upCount / heartbeats.length) * 1000) / 10 : null;
+      heartbeats.length > 0 ? Math.round((upCount / heartbeats.length) * 1000) / 10 : 0;
 
     // Errors over time
     const timeBuckets = new Map<string, number>();
@@ -187,11 +148,12 @@ export default function DashboardPage() {
     const criticalLogs = filteredLogs.filter((l) => l.level === 'error' || l.level === 'warn').slice(0, 8);
 
     return {
-      errorsToday,
-      totalCrashes,
+      errors24h,
+      activeIssuesCount,
       uniqueUsers,
-      avgLoadMs,
+      avgLatencyMs,
       uptimePct,
+      hasHeartbeats: heartbeats.length > 0,
       errorsOverTime,
       errorsByScreen,
       errorsByDevice,
@@ -234,25 +196,8 @@ export default function DashboardPage() {
     );
   }
 
-  const hasAnyData = issues.length > 0 || events.length > 0 || logs.length > 0 || heartbeats.length > 0;
-
-  if (!hasAnyData) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">{activeProject.name} Overview</h1>
-            <p className="text-xs text-zinc-400">Real-time health, errors, and performance telemetry</p>
-          </div>
-          <Badge variant="warning">Waiting for SDK</Badge>
-        </div>
-        <EmptyState apiKey={activeProject.api_key} />
-      </div>
-    );
-  }
-
   const uptimeColor =
-    metrics.uptimePct === null
+    !metrics.hasHeartbeats
       ? 'text-zinc-400'
       : metrics.uptimePct >= 99
         ? 'text-emerald-400'
@@ -268,7 +213,8 @@ export default function DashboardPage() {
           <p className="text-xs text-zinc-400">Live telemetry filtered by project & date range</p>
         </div>
         <div className="flex items-center gap-2">
-          {metrics.uptimePct !== null && (
+          <TestConnectionButton apiKey={activeProject.api_key} onSuccess={fetchAll} />
+          {metrics.hasHeartbeats && (
             <Badge variant={metrics.uptimePct >= 99 ? 'success' : metrics.uptimePct >= 95 ? 'warning' : 'danger'}>
               {metrics.uptimePct >= 99 ? 'Healthy' : metrics.uptimePct >= 95 ? 'Degraded' : 'Critical'}
             </Badge>
@@ -280,23 +226,23 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-zinc-400">Errors Today</CardTitle>
+            <CardTitle className="text-xs font-medium text-zinc-400">Total Errors (24h)</CardTitle>
             <AlertOctagon className="h-4 w-4 text-red-400" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-zinc-50">{metrics.errorsToday}</div>
-            <p className="mt-1 text-[11px] text-zinc-500">Since 00:00 local time</p>
+            <div className="text-2xl font-bold text-zinc-50">{metrics.errors24h}</div>
+            <p className="mt-1 text-[11px] text-zinc-500">Last 24 hours</p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-zinc-400">Total Crashes</CardTitle>
+            <CardTitle className="text-xs font-medium text-zinc-400">Active Issues</CardTitle>
             <Flame className="h-4 w-4 text-amber-400" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-zinc-50">{metrics.totalCrashes}</div>
-            <p className="mt-1 text-[11px] text-zinc-500">JS & Native crashes</p>
+            <div className="text-2xl font-bold text-zinc-50">{metrics.activeIssuesCount}</div>
+            <p className="mt-1 text-[11px] text-zinc-500">Unresolved grouped issues</p>
           </CardContent>
         </Card>
 
@@ -313,24 +259,22 @@ export default function DashboardPage() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-zinc-400">Avg App Load Time</CardTitle>
+            <CardTitle className="text-xs font-medium text-zinc-400">Avg Latency</CardTitle>
             <Clock className="h-4 w-4 text-zinc-400" />
           </CardHeader>
           <CardContent>
             <div
               className={`text-2xl font-bold ${
-                metrics.avgLoadMs === null
-                  ? 'text-zinc-400'
-                  : metrics.avgLoadMs > 2000
-                    ? 'text-red-400'
-                    : metrics.avgLoadMs > 1000
-                      ? 'text-amber-400'
-                      : 'text-emerald-400'
+                metrics.avgLatencyMs > 1000
+                  ? 'text-red-400'
+                  : metrics.avgLatencyMs > 500
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
               }`}
             >
-              {metrics.avgLoadMs !== null ? `${metrics.avgLoadMs}ms` : '—'}
+              {metrics.avgLatencyMs}ms
             </div>
-            <p className="mt-1 text-[11px] text-zinc-500">Target &lt; 2000ms</p>
+            <p className="mt-1 text-[11px] text-zinc-500">Heartbeat response avg</p>
           </CardContent>
         </Card>
 
@@ -341,7 +285,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             <div className={`text-2xl font-bold ${uptimeColor}`}>
-              {metrics.uptimePct !== null ? `${metrics.uptimePct}%` : '—'}
+              {metrics.uptimePct}%
             </div>
             <p className="mt-1 text-[11px] text-zinc-500">{heartbeats.length} heartbeats</p>
           </CardContent>

@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { NextResponse } from 'next/server';
 
-const STALE_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
+const STALE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
  * Checks the authenticated user's projects for stale heartbeats (>15 min).
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
         .eq('project_id', proj.id)
         .order('created_at', { ascending: false })
         .limit(1)
-        .single();
+        .maybeSingle();
 
       if (!latestHb) continue; // No heartbeats sent yet (SDK not connected)
 
@@ -76,15 +76,15 @@ export async function POST(request: NextRequest) {
           .select('id, count, status')
           .eq('project_id', proj.id)
           .eq('fingerprint', fingerprint)
-          .single();
+          .maybeSingle();
 
         if (!existingIssue) {
           await admin.from('issues').insert({
             project_id: proj.id,
             fingerprint,
             title: `App Down - Wakeup Needed (${proj.name})`,
-            message: `No heartbeat received for over 15 minutes (last ping: ${latestHb.created_at}).`,
-            stack: 'HeartbeatMonitor: Missed >15m heartbeat threshold.',
+            message: `No heartbeat received for over 5 minutes (last ping: ${latestHb.created_at}).`,
+            stack: 'HeartbeatMonitor: Missed >5m heartbeat threshold.',
             type: 'native_crash',
             count: 1,
             first_seen: nowIso,

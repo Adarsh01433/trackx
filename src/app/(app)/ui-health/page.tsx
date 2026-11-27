@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Clock, Flame, MonitorSmartphone } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { AlertTriangle, CheckCircle2, Clock, Flame, MonitorSmartphone } from 'lucide-react';
 import { useProjects } from '@/components/project-provider';
 import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
@@ -30,7 +29,6 @@ const UI_ISSUE_LABELS: Record<string, string> = {
 };
 
 export default function UiHealthPage() {
-  const supabase = createClient();
   const { activeProject, dateRange, platformFilter, loading: projLoading } = useProjects();
 
   const [events, setEvents] = useState<TrackEvent[]>([]);
@@ -38,52 +36,35 @@ export default function UiHealthPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const loadData = useCallback(async () => {
     if (!activeProject) {
       setLoading(false);
       return;
     }
-
-    let cancelled = false;
-    const loadData = async () => {
-      setLoading(true);
+    setLoading(true);
+    try {
       const since = getDateRangeStart(dateRange).toISOString();
-
-      const [eventsRes, issuesRes, logsRes] = await Promise.all([
-        supabase
-          .from('events')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('created_at', since)
-          .order('created_at', { ascending: false })
-          .limit(1000),
-        supabase
-          .from('issues')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .eq('type', 'ui_error')
-          .gte('last_seen', since)
-          .order('last_seen', { ascending: false }),
-        supabase
-          .from('logs')
-          .select('*')
-          .eq('project_id', activeProject.id)
-          .gte('created_at', since)
-          .limit(500),
-      ]);
-
-      if (cancelled) return;
-      setEvents((eventsRes.data as TrackEvent[]) || []);
-      setIssues((issuesRes.data as Issue[]) || []);
-      setLogs((logsRes.data as LogEntry[]) || []);
+      const res = await fetch(
+        `/api/data?scope=dashboard&projectId=${activeProject.id}&since=${encodeURIComponent(since)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setEvents((json.events as TrackEvent[]) || []);
+        setIssues(
+          ((json.issues as Issue[]) || []).filter(
+            (i) => i.type === 'ui_error' || i.title.startsWith('Slow API:')
+          )
+        );
+        setLogs((json.logs as LogEntry[]) || []);
+      }
+    } finally {
       setLoading(false);
-    };
+    }
+  }, [activeProject, dateRange]);
 
+  useEffect(() => {
     loadData();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProject, dateRange, supabase]);
+  }, [loadData]);
 
   const { screens, mostCrashing, slowestScreen, uiTypeCounts } = useMemo(() => {
     const map = new Map<
@@ -199,9 +180,17 @@ export default function UiHealthPage() {
       <div className="space-y-5">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">UI / UX Health Monitoring</h1>
-          <p className="text-xs text-zinc-400">Screen-wise health score, slow loads, dead clicks & layout issues</p>
+          <p className="text-xs text-zinc-400">Screen-wise health score, slow loads, dead clicks &amp; layout issues</p>
         </div>
-        <EmptyState apiKey={activeProject.api_key} />
+        <Card className="border-emerald-500/30 bg-emerald-500/5">
+          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
+            <CheckCircle2 className="mb-3 h-10 w-10 text-emerald-400" />
+            <h2 className="text-base font-semibold text-emerald-400">No UI issues - All Good</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              No dead clicks, blank screens, render errors, or slow APIs detected for {activeProject.name}.
+            </p>
+          </CardContent>
+        </Card>
       </div>
     );
   }

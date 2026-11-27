@@ -2,6 +2,7 @@
 
 import { CodeBlock } from '@/components/docs/code-block';
 import { CopyAllButton } from '@/components/docs/copy-all-button';
+import { DocsTestConnection } from '@/components/docs/docs-test-connection';
 
 const APP_JS_CODE = `import React, { useEffect } from 'react';
 import { View, Text, Button } from 'react-native';
@@ -86,6 +87,7 @@ export default function ReactNativeDocsPage() {
           <li>Run <code className="font-mono text-zinc-200">npx expo start</code> and scan the QR code in Expo Go.</li>
           <li>Tap <strong>Trigger Test Error</strong> and verify the event appears under <strong>Issues</strong> with the <code className="font-mono text-zinc-200">react-native</code> badge.</li>
         </ol>
+        <DocsTestConnection />
       </section>
     </div>
   );

@@ -43,7 +43,10 @@ export const logsPayloadSchema = z.object({
 export const heartbeatPayloadSchema = z.object({
   apiKey: z.string().min(1).max(200).optional(),
   appVersion: safeText(100, 'appVersion').nullable().optional(),
+  status: z.enum(['alive', 'up', 'down']).optional(),
   isAlive: z.boolean().optional().default(true),
-  latencyMs: z.number().min(0).max(600000).optional().default(0),
+  latencyMs: z.number().min(0).max(600000).optional(),
+  latency_ms: z.number().min(0).max(600000).optional(),
+  screen: safeText(200, 'screen').nullable().optional(),
 });
 

@@ -5,6 +5,7 @@ import { AlertTriangle } from 'lucide-react';
 import { CodeBlock } from '@/components/docs/code-block';
 import { CopyAllButton } from '@/components/docs/copy-all-button';
 import { DiffBlock } from '@/components/docs/diff-block';
+import { DocsTestConnection } from '@/components/docs/docs-test-connection';
 
 const CLIENT_CODE = `'use client';
 
@@ -176,6 +177,7 @@ export default function NextJsDocsPage() {
           tryItLabel="Try it (Throw)"
         />
         {tryOutput && <p className="text-xs text-emerald-400">{tryOutput}</p>}
+        <DocsTestConnection />
       </section>
 
       {/* Common Mistakes */}

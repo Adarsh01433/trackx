@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Copy, Terminal } from 'lucide-react';
+import { TestConnectionButton } from '@/components/test-connection-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { getDsn, maskApiKey } from '@/lib/utils';
@@ -10,12 +11,14 @@ interface EmptyStateProps {
   apiKey?: string;
   title?: string;
   description?: string;
+  onTestSuccess?: () => void;
 }
 
 export function EmptyState({
   apiKey = 'YOUR_API_KEY',
-  title = 'No data yet, Connect SDK',
-  description = 'Drop in the TrackX Universal SDK (Web, Capacitor, or React Native / Expo) with your API Key to start receiving real-time telemetry.',
+  title = 'Waiting for SDK',
+  description = 'Drop in the TrackX Universal SDK (Web, Capacitor, or React Native / Expo) with your API Key, or click Test Connection to verify right now.',
+  onTestSuccess,
 }: EmptyStateProps) {
   const [copied, setCopied] = useState(false);
   const dsn = getDsn(apiKey);
@@ -52,6 +55,12 @@ initTrackX({
         </div>
         <h3 className="text-base font-semibold text-zinc-100">{title}</h3>
         <p className="mt-1 max-w-md text-xs text-zinc-400">{description}</p>
+
+        {apiKey && apiKey !== 'YOUR_API_KEY' && (
+          <div className="mt-4">
+            <TestConnectionButton apiKey={apiKey} onSuccess={onTestSuccess} label="LIVE Test Connection" />
+          </div>
+        )}
 
         <div className="mt-5 w-full max-w-xl text-left">
           <div className="flex items-center justify-between rounded-t-lg border border-b-0 border-zinc-800 bg-zinc-900/90 px-3 py-2">

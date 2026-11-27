@@ -11,9 +11,9 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
 import { useProjects } from '@/components/project-provider';
 import { EmptyState } from '@/components/empty-state';
+import { TestConnectionButton } from '@/components/test-connection-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,7 +22,7 @@ import type { Heartbeat, LogEntry, Project, TrackEvent } from '@/types/trackx';
 
 interface ProjectUptimeSummary {
   project: Project;
-  status: 'LIVE' | 'DOWN' | 'NO_DATA';
+  status: 'LIVE' | 'DEGRADED' | 'DOWN' | 'NO_DATA';
   lastPing: string | null;
   uptime24h: number | null;
   uptime7d: number | null;
@@ -37,7 +37,6 @@ function calcUptimePct(hbs: Heartbeat[], sinceMs: number): number | null {
 }
 
 export default function UptimePage() {
-  const supabase = createClient();
   const { projects, activeProject, loading: projLoading } = useProjects();
 
   const [allHeartbeats, setAllHeartbeats] = useState<Heartbeat[]>([]);
@@ -53,42 +52,19 @@ export default function UptimePage() {
     }
 
     setLoading(true);
-    const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const projectIds = projects.map((p) => p.id);
-
-    const [hbRes, logsRes, eventsRes] = await Promise.all([
-      supabase
-        .from('heartbeats')
-        .select('*')
-        .in('project_id', projectIds)
-        .gte('created_at', since30d)
-        .order('created_at', { ascending: false })
-        .limit(2000),
-      activeProject
-        ? supabase
-            .from('logs')
-            .select('*')
-            .eq('project_id', activeProject.id)
-            .gte('created_at', since30d)
-            .order('created_at', { ascending: false })
-            .limit(300)
-        : Promise.resolve({ data: [] }),
-      activeProject
-        ? supabase
-            .from('events')
-            .select('*')
-            .eq('project_id', activeProject.id)
-            .gte('created_at', since30d)
-            .order('created_at', { ascending: false })
-            .limit(300)
-        : Promise.resolve({ data: [] }),
-    ]);
-
-    setAllHeartbeats((hbRes.data as Heartbeat[]) || []);
-    setSlowApiLogs((logsRes.data as LogEntry[]) || []);
-    setApiErrorEvents((eventsRes.data as TrackEvent[]) || []);
-    setLoading(false);
-  }, [projects, activeProject, supabase]);
+    try {
+      const qs = activeProject ? `&projectId=${activeProject.id}` : '';
+      const res = await fetch(`/api/data?scope=uptime${qs}`);
+      if (res.ok) {
+        const json = await res.json();
+        setAllHeartbeats((json.heartbeats as Heartbeat[]) || []);
+        setSlowApiLogs((json.logs as LogEntry[]) || []);
+        setApiErrorEvents((json.events as TrackEvent[]) || []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [projects, activeProject]);
 
   const runWakeupCheck = useCallback(async () => {
     setChecking(true);
@@ -112,11 +88,17 @@ export default function UptimePage() {
     return projects.map((project) => {
       const hbs = allHeartbeats.filter((h) => h.project_id === project.id);
       const latest = hbs[0];
-      let status: 'LIVE' | 'DOWN' | 'NO_DATA' = 'NO_DATA';
+      let status: 'LIVE' | 'DEGRADED' | 'DOWN' | 'NO_DATA' = 'NO_DATA';
 
       if (latest) {
         const ageMs = now - new Date(latest.created_at).getTime();
-        status = latest.status === 'down' || ageMs > 15 * 60 * 1000 ? 'DOWN' : 'LIVE';
+        if (latest.status === 'down' || ageMs > 5 * 60 * 1000) {
+          status = 'DOWN';
+        } else if (ageMs <= 2 * 60 * 1000) {
+          status = 'LIVE';
+        } else {
+          status = 'DEGRADED';
+        }
       }
 
       return {
@@ -184,12 +166,12 @@ export default function UptimePage() {
     return (
       <div className="space-y-5">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Uptime & API Latency</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Uptime &amp; API Latency</h1>
           <p className="text-xs text-zinc-400">
-            5-minute heartbeat monitoring, wakeup alerts (&gt;15m), and slow API detection (&gt;1000ms)
+            30-second auto-heartbeat monitoring (LIVE &le;2m, DOWN &gt;5m), and slow API detection (&gt;1000ms)
           </p>
         </div>
-        <EmptyState apiKey={activeProject.api_key} />
+        <EmptyState apiKey={activeProject.api_key} onTestSuccess={loadUptimeData} />
       </div>
     );
   }
@@ -200,16 +182,19 @@ export default function UptimePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Uptime & API Latency</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Uptime &amp; API Latency</h1>
           <p className="text-xs text-zinc-400">
-            5-minute heartbeat monitoring, wakeup alerts (&gt;15m), and slow API detection (&gt;1000ms)
+            Auto-heartbeat monitoring (LIVE &le;2m, DOWN &gt;5m) &amp; slow API detection (&gt;1000ms)
           </p>
         </div>
 
-        <Button size="sm" variant="outline" onClick={runWakeupCheck} disabled={checking} className="gap-1.5">
-          <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
-          {checking ? 'Checking...' : 'Run Wakeup Check'}
-        </Button>
+        <div className="flex items-center gap-2">
+          <TestConnectionButton apiKey={activeProject.api_key} onSuccess={loadUptimeData} />
+          <Button size="sm" variant="outline" onClick={runWakeupCheck} disabled={checking} className="gap-1.5">
+            <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
+            {checking ? 'Checking...' : 'Run Wakeup Check'}
+          </Button>
+        </div>
       </div>
 
       {downSummaries.length > 0 && (
@@ -219,7 +204,7 @@ export default function UptimePage() {
             <span>App Down - Wakeup Needed: {downSummaries.map((d) => d.project.name).join(', ')}</span>
           </div>
           <p className="mt-1 text-xs text-red-300/80">
-            No heartbeat received for more than 15 minutes. An unresolved issue has been created automatically.
+            No heartbeat received for more than 5 minutes. An unresolved issue has been created automatically.
           </p>
         </div>
       )}
@@ -228,7 +213,7 @@ export default function UptimePage() {
       <Card>
         <CardHeader>
           <CardTitle>Project Status Overview</CardTitle>
-          <CardDescription>Live / Down status and uptime percentages across 24h, 7d, and 30d</CardDescription>
+          <CardDescription>LIVE (&le;2m), DEGRADED (2–5m), DOWN (&gt;5m) and uptime percentages</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">
@@ -237,7 +222,7 @@ export default function UptimePage() {
                 <tr className="border-b border-zinc-800 text-zinc-400">
                   <th className="pb-2.5 font-medium">Project</th>
                   <th className="pb-2.5 font-medium">Status</th>
-                  <th className="pb-2.5 font-medium">Last Ping</th>
+                  <th className="pb-2.5 font-medium">Last Seen</th>
                   <th className="pb-2.5 font-medium">24h</th>
                   <th className="pb-2.5 font-medium">7d</th>
                   <th className="pb-2.5 font-medium">30d</th>
@@ -250,6 +235,8 @@ export default function UptimePage() {
                     <td className="py-3">
                       {s.status === 'LIVE' ? (
                         <Badge variant="success">LIVE</Badge>
+                      ) : s.status === 'DEGRADED' ? (
+                        <Badge variant="warning">DEGRADED</Badge>
                       ) : s.status === 'DOWN' ? (
                         <Badge variant="danger">DOWN</Badge>
                       ) : (
@@ -293,7 +280,7 @@ export default function UptimePage() {
               </ResponsiveContainer>
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-                No latency data yet — send heartbeats with latencyMs
+                No latency data yet — send heartbeats with latency_ms
               </div>
             )}
           </CardContent>
@@ -334,4 +321,3 @@ export default function UptimePage() {
     </div>
   );
 }
-
