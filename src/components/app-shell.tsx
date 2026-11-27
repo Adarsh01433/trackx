@@ -7,6 +7,7 @@ import {
   Activity,
   AlertOctagon,
   AlertTriangle,
+  BookOpen,
   FolderKanban,
   LayoutDashboard,
   LogOut,
@@ -31,6 +32,7 @@ const NAV_ITEMS = [
   { href: '/uptime', label: 'Uptime & Latency', icon: Activity },
   { href: '/projects', label: 'Projects & SDK', icon: FolderKanban },
   { href: '/settings', label: 'Settings', icon: Settings },
+  { href: '/docs', label: 'Documentation', icon: BookOpen },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
